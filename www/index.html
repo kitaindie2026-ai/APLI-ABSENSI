@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>APLI ABSENSI</title>
+  <style>
+    body { margin:0; font-family:system-ui,sans-serif; background:#0b1020; color:#e2e8f0; padding:16px; }
+    .card { background:#121a30; border:1px solid rgba(148,163,184,.2); border-radius:14px; padding:16px; margin-bottom:14px; }
+    h1 { margin:0; color:#38bdf8; font-size:1.35rem; }
+    .sub { color:#94a3b8; font-size:.85rem; margin-bottom:12px; }
+    input, select, button { width:100%; padding:10px; margin-top:8px; border-radius:8px; border:1px solid rgba(148,163,184,.25); font-size:.95rem; }
+    input, select { background:#0b1224; color:#e2e8f0; box-sizing:border-box; }
+    button { background:#38bdf8; color:#04101f; font-weight:700; border:none; cursor:pointer; }
+    button.warn { background:#f59e0b; color:#04101f; }
+    .row { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    .status { padding:10px; border-radius:8px; background:#0f172a; font-size:.85rem; margin-top:8px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>APLI ABSENSI</h1>
+    <div class="sub">created: Boni Iskandar, S.Kom. • Jadwal Server: 08:00 - 17:00 (Terkunci)</div>
+    <label>ID Number Karyawan</label>
+    <input id="empId" value="EMP-001" />
+    <label>Nama Karyawan</label>
+    <input id="empName" value="Rina Wijaya" />
+    <label>Metode Autentikasi</label>
+    <select id="authMethod">
+      <option value="FACE">Face / Wajah</option>
+      <option value="FINGER">Finger / Jari</option>
+      <option value="ID_NUMBER">ID Number</option>
+    </select>
+    <div class="row">
+      <button onclick="absen('IN')">Absen Masuk</button>
+      <button class="warn" onclick="absen('OUT')">Absen Keluar</button>
+    </div>
+    <div class="status" id="statusBox">Siap sinkronisasi online...</div>
+  </div>
+
+  <div class="card">
+    <strong>Export Excel / CSV Lokal</strong>
+    <select id="rangeSel">
+      <option value="1">1 Hari Terakhir</option>
+      <option value="7">7 Hari Terakhir</option>
+      <option value="30">1 Bulan Terakhir</option>
+      <option value="all">Semua Riwayat</option>
+    </select>
+    <button onclick="exportCsv()">Download Excel (.csv)</button>
+  </div>
+
+  <script>
+    const API_BASE_URL = window.location.origin; // Ganti ke URL HTTPS server jika dibuka dari luar
+
+    function getLogs() { return JSON.parse(localStorage.getItem('apli_logs') || '[]'); }
+    function saveLogs(v) { localStorage.setItem('apli_logs', JSON.stringify(v)); }
+
+    async function absen(type) {
+      const idNumber = document.getElementById('empId').value.trim();
+      const name = document.getElementById('empName').value.trim();
+      const method = document.getElementById('authMethod').value;
+
+      let reason = '';
+      const now = new Date();
+      if (type === 'OUT' && now.getHours() < 17) {
+        reason = prompt('Absen sebelum jam pulang (17:00). Wajib isi alasan keluar lebih cepat:') || '';
+        if (!reason.trim()) return alert('Alasan wajib diisi!');
+      }
+
+      navigator.geolocation.getCurrentPosition(async (pos) => {
+        const payload = {
+          idNumber, name, type, method,
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          reason: reason || '-',
+          mockLocation: false
+        };
+        const logs = getLogs();
+        logs.push({ ...payload, time: now.toISOString(), mapsUrl: `https://www.google.com/maps?q=${payload.lat},${payload.lng}` });
+        saveLogs(logs);
+
+        try {
+          const res = await fetch(`${API_BASE_URL}/api/attendance`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+          });
+          const data = await res.json();
+          document.getElementById('statusBox').textContent = res.ok
+            ? `Terkirim online (${type}) • Maps: ${payload.lat.toFixed(5)}, ${payload.lng.toFixed(5)}`
+            : `Ditolak server: ${data.error}`;
+        } catch {
+          document.getElementById('statusBox').textContent = 'Offline sementara: tersimpan di lokal & siap sync.';
+        }
+      }, () => alert('Gagal mengambil lokasi GPS. Aktifkan izin lokasi.'));
+    }
+
+    function exportCsv() {
+      const days = document.getElementById('rangeSel').value;
+      const cutoff = days === 'all' ? 0 : Date.now() - Number(days) * 86400000;
+      const rows = getLogs().filter(r => new Date(r.time).getTime() >= cutoff);
+      const header = ['Waktu','ID','Nama','Jenis','Metode','Alasan','Latitude','Longitude','Google_Maps'];
+      const lines = [header.join(',')].concat(rows.map(r =>
+        [r.time,r.idNumber,r.name,r.type,r.method,`"${r.reason}"`,r.lat,r.lng,r.mapsUrl].join(',')
+      ));
+      const blob = new Blob([lines.join('
+')], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `APLI_ABSENSI_${days}_hari.csv`;
+      a.click();
+    }
+  </script>
+</body>
+</html>
